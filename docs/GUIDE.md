@@ -157,7 +157,7 @@ margin costs at most one chi. Withdrawals from a validator (`undelegate`,
 `unbond_self`) get `WITHDRAWAL_CHI_MARGIN` (20 chi) and `claim_unbond` gets
 `CLAIM_UNBOND_CHI_MARGIN` (120 chi), because other withdrawals can change the
 queue. A `vote` of `validators` or `governance` gets `VALIDATOR_VOTE_CHI_MARGIN`
-(500 chi), because it can be the one that decides; pass the call, as in `chi_to_supply(estimated, contract, function)`. A
+(1,900 chi), because it can be the one that decides; pass the call, as in `chi_to_supply(estimated, contract, function)`. A
 generous explicit `chi` pays half of its unused budget. A node without room for
 a simulation is asked up to three more times.
 If the state changes more than that (for example a pool moved or a recipient

@@ -73,8 +73,8 @@ def test_other_calls_keep_the_small_margin(contract, function) -> None:
 
 @pytest.mark.parametrize("contract", ["validators", "governance"])
 def test_a_validator_vote_covers_the_one_that_decides(contract) -> None:
-    assert VALIDATOR_VOTE_CHI_MARGIN == 500
-    assert chi_to_supply(2808, contract, "vote") == 3308
+    assert VALIDATOR_VOTE_CHI_MARGIN == 1_900
+    assert chi_to_supply(2808, contract, "vote") == 4708
 
 
 def test_chi_to_supply_refuses_an_estimate_above_the_cap() -> None:
