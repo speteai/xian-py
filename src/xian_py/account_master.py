@@ -20,7 +20,6 @@ from xian_py.hybrid import (
 )
 from xian_py.transaction import canonical_json
 
-_DOMAIN = b"XIAN-ACCOUNT-MASTER\0v1"
 _AAD = b"XIAN-ACCOUNT-MASTER-BACKUP\0v1"
 
 
@@ -30,7 +29,11 @@ def _material(chain, sender, epoch, seed, version):
     hex_bytes(sender, 32)
     uint64(epoch)
     root = hex_bytes(seed, 32)
-    derivation_sender = sender if version == 1 else "00" * 32
+    if version != 1 and epoch != 0:
+        raise ValueError("a native account starts at epoch zero")
+    # 1: for an address that existed before. 2: the address follows from the keys, for one
+    # network. 3: the same on every network; new accounts use this.
+    context = {1: [chain, sender, epoch], 2: [chain, "00" * 32, epoch], 3: [epoch]}[version]
     pairs = {}
     for role in ("active", "recovery"):
 
@@ -38,8 +41,8 @@ def _material(chain, sender, epoch, seed, version):
             return HKDF(
                 algorithm=hashes.SHA512(),
                 length=32,
-                salt=_DOMAIN if version == 1 else b"XIAN-ACCOUNT-MASTER\0v2",
-                info=canonical_json([chain, derivation_sender, epoch, role, algorithm]).encode(),
+                salt=b"XIAN-ACCOUNT-MASTER\0v%d" % version,
+                info=canonical_json([*context, role, algorithm]).encode(),
             ).derive(root)
 
         ed, pq = derive("ed25519"), derive("ml-dsa-65")
@@ -61,7 +64,7 @@ def _material(chain, sender, epoch, seed, version):
             "recovery": pairs["recovery"]["public"],
         }
     ).to_dict()
-    if version == 2:
+    if version != 1:
         sender = account_address(AccountRecord.from_dict(record))
     return {
         role: {
@@ -77,11 +80,21 @@ def _material(chain, sender, epoch, seed, version):
     }
 
 
-def create_account_master(chain_id, sender=None, epoch=0, *, seed=None, policy_version=None):
+def create_account_master(
+    chain_id, sender=None, epoch=0, *, seed=None, policy_version=None, version=None
+):
+    """New keys, for the address ``sender`` or for one of their own.
+
+    Who recomputes an address of its own from a bare ``seed`` has to state the ``version`` that
+    made it: 2 before this release, 3 since. Backup files state it themselves.
+    """
+    if sender is None and version is None and seed is not None:
+        raise ValueError("a seed without an address needs the version of its master")
+    if version is None:
+        version = 3 if sender is None else 1
+    if version not in ((2, 3) if sender is None else (1,)):
+        raise ValueError("unsupported master version")
     seed = secrets.token_hex(32) if seed is None else seed
-    version = 2 if sender is None else 1
-    if version == 2 and epoch != 0:
-        raise ValueError("a native account starts at epoch zero")
     active = _material(chain_id, sender if sender is not None else "00" * 32, epoch, seed, version)[
         "active"
     ]
@@ -104,13 +117,11 @@ def validate_account_master(value):
     backup_fields(value, {"version", "kind", "chain_id", "sender", "record", "master_seed"})
     if (
         type(value["version"]) is not int
-        or value["version"] not in (1, 2)
+        or value["version"] not in (1, 2, 3)
         or value["kind"] != "xian-account-master"
     ):
         raise ValueError("unsupported master backup")
     record = AccountRecord.from_dict(value["record"])
-    if value["version"] == 2 and record.epoch != 0:
-        raise ValueError("a native account starts at epoch zero")
     material = _material(
         value["chain_id"], value["sender"], record.epoch, value["master_seed"], value["version"]
     )
@@ -133,7 +144,7 @@ def account_backup_from_master(value, role):
         master["master_seed"],
         master["version"],
     )[role]
-    backup["policy_version"] = master.get("policy_version", master["version"])
+    backup["policy_version"] = master.get("policy_version", min(master["version"], 2))
     return backup
 
 
@@ -208,11 +219,9 @@ def read_account_credential(text, password, role):
 class MasterAccountTransitionDraft(AccountTransitionDraft):
     """Recommended transition: reopen ONE saved master backup before signing."""
 
-    @classmethod
-    def create(cls, chain_id, *, policy_version=2):
-        return cls(chain_id, None, 0, policy_version=policy_version)
-
-    def __init__(self, chain_id, sender, epoch, *, policy_version=None):
+    def __init__(self, chain_id, sender: str, epoch, *, policy_version=None):
+        if sender is None:
+            raise ValueError("a new account needs no transition; use AccountWallet")
         self._master = create_account_master(chain_id, sender, epoch, policy_version=policy_version)
         self.active = account_backup_from_master(self._master, "active")
         self.recovery = account_backup_from_master(self._master, "recovery")

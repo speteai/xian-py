@@ -12,7 +12,6 @@ from functools import partial
 
 from nacl.signing import SigningKey
 from xian_accounts.hybrid import (
-    CREATE_SCHEME,
     ENROLL_SCHEME,
     FRAME_TAG,
     SCHEME,
@@ -31,8 +30,10 @@ from xian_accounts.hybrid import (
 )
 
 from xian_py.config import DEFAULT_VM_PROFILE
+from xian_py.exception import AccountError
 from xian_py.permits import construct_permit_message
 from xian_py.transaction import (
+    OPENING_SCHEME,
     canonical_json,
     normalize_transaction_payload,
     validated_signing_payload,
@@ -212,6 +213,11 @@ class HybridWallet:
             raise ValueError("account policy version does not match backup")
         if self._backup["role"] != "active":
             raise ValueError("recovery keys cannot spend")
+        record = AccountRecord.from_dict(self._backup["record"])
+        # The address of a native account follows from its keys, so they prove it without a record.
+        self._native = record.epoch == 0 and account_address(record) == self.public_key
+        # Whether the network has these keys. None: nobody asked it.
+        self._known = None
 
     @property
     def public_key(self):
@@ -238,6 +244,8 @@ class HybridWallet:
         """Authorize a bounded allowance using only the active account credentials."""
         if not spender or not token_contract:
             raise ValueError("permit requires a token and spender")
+        if self._known is False:
+            raise AccountError("first_transaction_needed")
         message = construct_permit_message(
             chain_id=self.chain_id,
             owner=self.public_key,
@@ -255,6 +263,44 @@ class HybridWallet:
         """Approve exactly one wallet proposal digest with role ``wallet_approval``."""
         return self._sign_payload(wallet_approval_payload(proposal_id), "wallet_approval").hex()
 
+    @property
+    def opens(self) -> bool:
+        """Whether the next transaction carries the public keys. A strict network accepts
+        this form as long as these are the first keys of the account."""
+        return self.policy_version == 2 and self._native and not self._known
+
+    async def for_network(self, chain_id: str, get_state) -> "HybridWallet":
+        """This wallet, ready to sign for the network that ``get_state`` reads. It asks only
+        as long as the answer matters."""
+        if chain_id != self.chain_id:
+            raise ValueError("the active backup belongs to a different chain")
+        wallet = self if self.policy_version == 2 else await self._bind_policy(get_state)
+        if not wallet.opens:
+            return wallet
+        record = await get_state("_accounts", "records", self.public_key)
+        if record is None:
+            policy = await get_state("_accounts", "policy")
+            if policy is None or committed_policy_version(policy) != 2:
+                raise AccountError("not_here")
+        return wallet.for_record(record)
+
+    async def _bind_policy(self, get_state) -> "HybridWallet":
+        policy = await get_state("_accounts", "policy")
+        if committed_policy_version(policy) == 1:
+            return self.with_committed_policy(policy)
+        record = await get_state("_accounts", "records", self.public_key)
+        wallet = self.with_committed_policy(policy, record)
+        return wallet if record is None else wallet.for_record(record)
+
+    def for_record(self, committed: dict | None) -> "HybridWallet":
+        """Take over the record that a strict network has. Refuses if it has other keys."""
+        if committed is not None and (
+            AccountRecord.from_dict(committed).to_dict() != self._backup["record"]
+        ):
+            raise AccountError("keys_replaced")
+        self._known = committed is not None
+        return self
+
     def with_committed_policy(self, policy, record=None):
         """Bind this signer to verified state. Upgrade only with an unchanged account record."""
         version = committed_policy_version(policy)
@@ -263,7 +309,7 @@ class HybridWallet:
         if record is not None:
             if AccountRecord.from_dict(record).to_dict() != self._backup["record"]:
                 raise ValueError("committed account record differs from the backup")
-        elif version == 2 and self.policy_version != 2:
+        elif version == 2 and self.policy_version != 2 and not self._native:
             raise ValueError("moving to strict policy requires the current account record")
         if self.policy_version == version:
             return self
@@ -286,14 +332,15 @@ class HybridWallet:
         payload = validated_signing_payload(payload, self.public_key, vm_profile)
         if payload["chain_id"] != self._backup["chain_id"] or payload["contract"] == "_accounts":
             raise ValueError("account, chain or operation mismatch")
+        role, auth = "transaction", {"scheme": SCHEME}
+        if self.opens:
+            role, auth = "opening", {"scheme": OPENING_SCHEME, "record": self.public_record}
+        auth["signature"] = self._sign_payload(canonical_json(payload).encode(), role).hex()
         return {
             "payload": copy.deepcopy(payload),
             "metadata": {
                 "tx_format": "xian_account_v2" if self.policy_version == 2 else TX_FORMAT,
-                "auth": {
-                    "scheme": SCHEME,
-                    "signature": self._sign_payload(canonical_json(payload).encode()).hex(),
-                },
+                "auth": auth,
             },
         }
 
@@ -350,28 +397,11 @@ class AccountTransitionDraft:
             payload["sender"] != self.active["sender"]
             or payload["chain_id"] != self.active["chain_id"]
             or payload["contract"] != "_accounts"
-            or payload["function"] not in ("create", "enroll", "rotate", "recover")
+            or payload["function"] not in ("enroll", "rotate", "recover")
             or payload["kwargs"] != {"record": self.active["record"]}
         ):
             raise ValueError("transition does not match draft")
         payload = normalize_transaction_payload(payload)
-        if payload["function"] == "create":
-            record = AccountRecord.from_dict(self.active["record"])
-            if (
-                authority is not None
-                or record.epoch != 0
-                or account_address(record) != payload["sender"]
-            ):
-                raise ValueError("invalid native account address or authority")
-            auth = {
-                "scheme": CREATE_SCHEME,
-                "signature": _proof(self.active, payload, "new_active"),
-                "recovery_proof": _proof(self.recovery, payload, "new_recovery"),
-            }
-            return {
-                "payload": copy.deepcopy(payload),
-                "metadata": {"tx_format": TX_FORMAT, "auth": auth},
-            }
         if payload["function"] == "enroll":
             key = SigningKey(hex_bytes(authority, 32))
             if (

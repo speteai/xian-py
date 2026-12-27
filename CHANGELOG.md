@@ -8,8 +8,24 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## 0.8.3 - 2026-12-25
 
+### Breaking
+
+- A new account needs no registration on a strict network, so the operation `create` and
+  `MasterAccountTransitionDraft.create` are gone. Use `AccountWallet`. Backups of accounts
+  that were never registered work at once.
+- `create_account_master` makes masters of version 3, whose address is the same on every strict
+  network. With a bare `seed` and no address it needs the `version` that made the account.
+  Backup files of versions 1 and 2 open the same accounts as before.
+
 ### Added
 
+- `AccountWallet` in `xian_py.account`: an account from a recovery phrase, offline and free.
+  Its address is known at once, it can receive, and it simply sends. The first transaction
+  carries the public keys; the client finds out by itself when that is due.
+- `account_to_show` tells which address of a phrase is of use on a network.
+- `AccountError` says in plain words why an account can't sign: its keys were replaced, the
+  network has no such accounts, or a permit needs a first transaction. An x402 facilitator
+  tells a payer the same.
 - `xian_py.upgrade` moves an old Ed25519 address to new keys on a strict network
   that lists it. It reads an old private key or the recovery phrase of any earlier
   wallet, saves and reopens the encrypted new keys before it signs, and continues

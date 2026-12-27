@@ -19,11 +19,12 @@ then pass the same RPC URL into the SDK.
 - [Exact numbers and VM profiles](#exact-numbers-and-vm-profiles)
 - [x402 payments](#x402-payments)
 - [Client configuration and limits](#client-configuration-and-limits)
-- [Hybrid account custody](#hybrid-account-custody)
+- [Accounts](#accounts)
 
 ## Wallets
 
-Create or import a wallet:
+Create or import a wallet. This one is for networks that still accept Ed25519 alone; for a strict
+network see [Accounts](#accounts):
 
 ```python
 import os
@@ -480,29 +481,60 @@ For visibility into transport retries, attach a callback to
 `RetryPolicy(on_retry=...)`. The callback receives a typed `RetryEvent` with
 the operation kind, attempt number, next backoff delay, and exception.
 
-## Hybrid account custody
+## Accounts
 
-Install the `hybrid` extra. For a fresh account, generate a
-`MasterAccountTransitionDraft.create(chain_id)` from `xian_py.account_master`.
-The draft exposes the 64-character lowercase hex address at
-`draft.active["sender"]`. Fund this address for the transition fee. Save
-`draft.export_master_backup(password)` offline and reopen the saved bytes with
-`draft.verify_master_backup(contents, password)` before signing. A master backup
-contains both spending and recovery authority. Master files require encryption and a password of at least
-12 characters.
+On a strict network (version 2 of `_accounts.policy`) an account needs no registration. Its
+keys exist as soon as its recovery phrase does, and with them its address: 64 lowercase
+hex characters, the same on every strict network and in every Xian wallet. Install the
+extras `hybrid` and `hd`:
 
-Read the committed `_accounts.policy` for the transition fee and the address's
-next nonce. Call `draft.sign(payload)` with contract `_accounts`, function
-`create`, and kwargs `{"record": draft.active["record"]}`. Broadcast the returned
-transaction and check that the committed record matches before spending. Pass
-`HybridWallet(draft.active)` from `xian_py.hybrid` into the normal sync or async
-client. A service can load only an encrypted active-role backup with
-`xian_py.signers.load_signing_wallet`, binding its chain and expected address.
+```python
+from xian_py import Xian
+from xian_py.account import AccountWallet
+
+account = AccountWallet.from_mnemonic(phrase)  # account_index=1 for the next one
+print(account.public_key)  # offline and free; the account can receive now
+
+with Xian("http://127.0.0.1:26657", wallet=account) as client:
+    client.send(5, to_address)
+```
+
+Ed25519 and ML-DSA-65 sign together. The first transaction carries the public keys, which
+cost no extra chi, and the network keeps them. The client finds out by itself which form
+is due: it asks for the committed keys before a signature until it has seen them. Several
+transactions sent before the first is in a block work too.
+
+- `AccountWallet.generate()` makes an account without a phrase. Keep `master_seed`.
+- `account.on_chain(chain_id)` is the `HybridWallet` for one network. It signs permits
+  and approvals.
+- `account.sign_transaction(payload)` signs offline. It carries the keys, which a strict
+  network also accepts later, as long as they were never replaced.
+- `account_to_show(client, old_address, new_address)` tells which address of a phrase is of
+  use on a network.
+- An `AccountError` says in plain words why an account can't sign. Its `code` is `keys_replaced`
+  (the phrase alone no longer opens the account), `not_here` (the network has no such
+  accounts) or `first_transaction_needed` (a contract can check a permit or an x402
+  payment only after the network has the keys).
+
+`account.master(chain_id)` is the backup of these keys for one network, and
+`export_account_master(master, password)` from `xian_py.account_master` encrypts it with a
+password of at least 12 characters. It is also the authority to replace the keys. After
+that the new backup file opens the account, and the phrase does not.
+
+`create_account_master(chain_id, seed=seed, version=version)` recomputes an account from a bare
+seed. State the version that made it: 2 up to `xian-tech-py` 0.8.2, 3 since. Backup files of
+versions 1 and 2 stay valid and open the same accounts. A saved active backup
+of a self-made account that was never registered works at once.
+
+A service can load only an encrypted active-role backup with
+`xian_py.signers.load_signing_wallet`, binding its chain and expected address, and pass the
+wallet to the normal sync or async client.
 
 For a migration-enabled version-1 registry, construct
 `MasterAccountTransitionDraft(chain_id, existing_sender, 0)` and sign `enroll`
-with the existing seed. A version-2 registry accepts native creation and
-requires hybrid authorization for every spend. To rotate or recover, construct
+with the existing seed. A version-2 registry
+requires hybrid authorization for every spend. To rotate or recover an account that has sent
+its first transaction, construct
 a draft with the same address and next committed epoch. Sign either operation with the
 current recovery credential. Use the active wallet for native XIAN permits.
 The wallet refuses legacy message signing.
@@ -561,7 +593,8 @@ before retiring its previous copy. A strict signer refuses to downgrade.
 
 A new native active backup carries policy version 2. Ordinary v2 spends submit
 the binary `XIAN\x01` tag, a 3,401-byte signature frame, and canonical V2 JSON
-payload. Migration-network spends and all account transitions use the
+payload. A first transaction has the tag `XIAN\x02` and the 3,968 bytes of the four public
+keys after the frame. Migration-network spends and all account transitions use the
 ASCII-hex envelope. `prepare_transaction(signed).submitted_bytes` and
 `.tx_hash` report the exact submitted bytes and hash. Both envelope formats
 use the node's JSON-RPC endpoint. Persist `.json_bytes`

@@ -75,3 +75,20 @@ class NonceReservationError(TransactionError):
 
 class TxNotFoundError(TransactionError):
     """No committed block holds the transaction: it is pending or unknown, not failed."""
+
+
+class AccountError(XianException, ValueError):
+    """Why an account can't sign, in words for its holder. ``code`` names the reason for programs."""
+
+    _TEXT = {
+        "keys_replaced": "The keys of this account were changed, so the recovery phrase alone "
+        "doesn't open it anymore. Open the backup file that was saved when they were changed.",
+        "not_here": "This network doesn't support this kind of account. Nothing was sent. "
+        "Don't use its address here.",
+        "first_transaction_needed": "This account has not sent anything yet, so no contract can "
+        "check its signature. Send any transaction first, then try again.",
+    }
+
+    def __init__(self, code: str) -> None:
+        super().__init__(self._TEXT[code])
+        self.code = code

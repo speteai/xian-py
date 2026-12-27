@@ -166,34 +166,13 @@ def test_python_javascript_determinism_encryption_and_signature_interop(chain, e
         )
 
 
-def test_create_account_uses_both_proofs_and_restorable_address():
-    draft = MasterAccountTransitionDraft.create("local-test")
-    file = draft.export_master_backup(PASSWORD)
-    draft.verify_master_backup(file, PASSWORD)
-    master = import_account_master(file, PASSWORD)
-    assert master["version"] == 2
-    assert account_backup_from_master(master, "active") == draft.active
-    tx = draft.sign({**payload(draft, "create"), "sender": draft.active["sender"]})
-    auth = tx["metadata"]["auth"]
-    assert set(auth) == {"scheme", "signature", "recovery_proof"}
-    assert auth["scheme"] == "xian_account_create_v1"
-    keys = AccountRecord.from_dict(master["record"])
-    message = canonical_json(tx["payload"]).encode()
-    assert verify(keys.active, 0, message, bytes.fromhex(auth["signature"]), role="new_active")
-    assert verify(
-        keys.recovery, 0, message, bytes.fromhex(auth["recovery_proof"]), role="new_recovery"
-    )
-    with pytest.raises(ValueError):
-        validate_account_master({**master, "sender": "ff" * 32})
-
-
 @pytest.mark.skipif(not os.environ.get("XIAN_JS_CLIENT"), reason="explicit sibling SDK conformance")
 def test_native_account_address_proofs_and_prepared_transaction_bytes_match_javascript():
     from decimal import Decimal
 
     from xian_py.transaction import create_tx, prepare_transaction
 
-    master = create_account_master("local-test", seed="01" * 32)
+    master = create_account_master("local-test", seed="01" * 32, version=2)
     assert master["sender"] == "c07bc54f6357ec4f87da53a52688b53d5931cae329d9ebd5f4d7015088df8f9d"
     active = account_backup_from_master(master, "active")
     kwargs = {"items": {"😀": "UTF-8", "10": b"\x00\xff", "2": 2**80, "fee": Decimal("1.5")}}
@@ -206,20 +185,20 @@ def test_native_account_address_proofs_and_prepared_transaction_bytes_match_java
         function="run",
         kwargs=kwargs,
     )
-    signed = create_tx(p, HybridWallet(active))
+    signed = create_tx(p, HybridWallet(active).for_record(master["record"]))
     prepared = prepare_transaction(signed)
     module = Path(os.environ["XIAN_JS_CLIENT"]).as_uri()
     script = f"""import {{ XianClient, createAccountMaster, accountBackupFromMaster, HybridAccountSigner,
       fixed, prepareTransaction, verifyAccountAuthorization }} from {json.dumps(module)};
     import {{readFileSync}} from 'node:fs';
     const tx=JSON.parse(readFileSync(0,'utf8'));
-    const master=createAccountMaster('local-test',undefined,0,'01'.repeat(32));
+    const master=createAccountMaster('local-test',undefined,0,'01'.repeat(32),undefined,2);
     if (master.sender!==tx.payload.sender || !verifyAccountAuthorization(master.record.active,0,tx.payload,
       tx.metadata.auth.signature)) throw Error('Python authorization mismatch');
     const client=new XianClient({{ rpcUrl:'http://127.0.0.1:26657' }});
     const kwargs={{items:{{'😀':'UTF-8','10':new Uint8Array([0,255]),'2':2n**80n, fee:fixed('1.5')}}}};
     const js=await client.signTx({{ payload:{{...tx.payload, kwargs}} }},
-      new HybridAccountSigner(accountBackupFromMaster(master,'active')));
+      new HybridAccountSigner(accountBackupFromMaster(master,'active')).forRecord(master.record));
     const wire=prepareTransaction(js);
     console.log(JSON.stringify({{python:prepareTransaction(tx).txHash, js:wire.json, hash:wire.txHash}}));
     """

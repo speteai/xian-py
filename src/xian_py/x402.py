@@ -7,7 +7,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from xian_accounts.hybrid import (
@@ -33,6 +33,9 @@ from xian_py.permits import (
     canonical_permit_amount as canonical_permit_amount,
 )
 from xian_py.transaction import read_limited_body
+
+if TYPE_CHECKING:
+    from xian_py.account import AccountWallet
 
 PAYMENT_REQUIRED_HEADER = "PAYMENT-REQUIRED"
 PAYMENT_SIGNATURE_HEADER = "PAYMENT-SIGNATURE"
@@ -403,13 +406,15 @@ class XianX402HTTPResponse:
 
 def sign_xian_x402_payment(
     requirement: XianX402PaymentRequirement,
-    wallet: HybridWallet,
+    wallet: AccountWallet | HybridWallet,
     *,
     payment_id: str | None = None,
     deadline: str | datetime | None = None,
     permit_nonce: int = 0,
 ) -> XianX402PaymentPayload:
     """Sign for the exact token specified by the buyer. This offline step cannot inspect its code."""
+    if hasattr(wallet, "on_chain"):
+        wallet = wallet.on_chain(chain_id_from_xian_network(requirement.network))
     if not isinstance(wallet, HybridWallet):
         raise ValueError("An active hybrid account is required for payments.")
     if wallet.chain_id != chain_id_from_xian_network(requirement.network):
@@ -585,6 +590,14 @@ class XianX402Facilitator:
                 valid=False, payment_id=payload.payment_id, error="Invalid payer account."
             )
         record = await self.client.get_state("_accounts", "records", payload.payer)
+        if record is None:
+            return XianX402VerificationResult(
+                valid=False,
+                payer=payload.payer,
+                payment_id=payload.payment_id,
+                error="The payer's account has not sent a transaction yet, so its signature "
+                "can't be checked. It has to send one first.",
+            )
         checked = verify_xian_x402_payment(payload, self.requirement, account_record=record)
         if not checked.valid:
             return checked
@@ -721,7 +734,7 @@ async def x402_request(
     method: str,
     url: str,
     *,
-    wallet: HybridWallet,
+    wallet: AccountWallet | HybridWallet,
     chain_id: str,
     asset: str,
     settlement_contract: str,

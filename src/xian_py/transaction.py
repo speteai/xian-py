@@ -20,10 +20,15 @@ import aiohttp
 from xian_accounts.hybrid import (
     AUTH_BYTES,
     COMPACT_TAG,
+    OPENING_KEY_BYTES,
+    OPENING_TAG,
     PAY_MAGIC,
     SCHEME,
+    AccountRecord,
     compact_transaction,
     hex_bytes,
+    opening_transaction,
+    parse_opening,
     signed_payload,
 )
 from xian_runtime_types.encoding import decode, encode_wire, loads_wire_json
@@ -43,6 +48,10 @@ from xian_py.exception import (
 from xian_py.formatting import check_format_of_payload, format_dictionary
 from xian_py.models import TransactionAdmission
 from xian_py.wallet import Wallet
+
+# The scheme of a first transaction, which carries the public keys of its account.
+OPENING_SCHEME = "xian_account_opening_v1"
+_COMPACT_TAGS = (COMPACT_TAG, OPENING_TAG)
 
 
 @dataclass(frozen=True)
@@ -104,7 +113,7 @@ def classify_broadcast_response(
     return _classify_check_tx(check_tx if mode == "commit" else result, tx_hash)
 
 
-def _compact_parts(document):
+def _compact_wire(document) -> bytes:
     if (
         set(document) != {"payload", "metadata"}
         or type(document["payload"]) is not dict
@@ -116,11 +125,18 @@ def _compact_parts(document):
     if (
         set(metadata) != {"tx_format", "auth"}
         or type(auth) is not dict
-        or set(auth) != {"scheme", "signature"}
-        or auth["scheme"] != SCHEME
+        or (auth.get("scheme"), set(auth))
+        not in (
+            (SCHEME, {"scheme", "signature"}),
+            (OPENING_SCHEME, {"scheme", "signature", "record"}),
+        )
     ):
         raise ValueError("invalid compact spend authorization")
-    return canonical_json(document["payload"]).encode(), hex_bytes(auth["signature"], AUTH_BYTES)
+    payload = canonical_json(document["payload"]).encode()
+    signature = hex_bytes(auth["signature"], AUTH_BYTES)
+    if auth["scheme"] == SCHEME:
+        return compact_transaction(payload, signature)
+    return opening_transaction(AccountRecord.from_dict(auth["record"]), payload, signature)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +163,7 @@ class PreparedTransaction:
         ):
             raise ValueError("unknown account transaction format")
         if isinstance(metadata, dict) and metadata.get("tx_format") == "xian_account_v2":
-            submitted_bytes = compact_transaction(*_compact_parts(decoded))
+            submitted_bytes = _compact_wire(decoded)
         else:
             submitted_bytes = json_bytes.hex().encode("ascii")
         object.__setattr__(self, "json_bytes", json_bytes)
@@ -161,7 +177,7 @@ class PreparedTransaction:
     @property
     def rpc_hex(self) -> str:
         """Return the hex value for the node's URI-compatible transaction RPC."""
-        if self.submitted_bytes.startswith(COMPACT_TAG):
+        if self.submitted_bytes.startswith(_COMPACT_TAGS):
             return self.submitted_bytes.hex()
         return self.submitted_bytes.decode("ascii")
 
@@ -191,16 +207,25 @@ def _load_contract_json(text: str, vm_profile: str):
     return loads_wire_json(text) if vm_profile == "xian_vm_v2" else json.loads(text)
 
 
+def _open_compact(raw: bytes) -> tuple[dict, bytes]:
+    """The authorization and the signed payload of a compact transaction."""
+    if raw.startswith(OPENING_TAG):
+        record, signature, payload = parse_opening(raw)
+        auth = {"scheme": OPENING_SCHEME, "record": record.to_dict(), "signature": signature.hex()}
+        return auth, payload
+    offset = len(COMPACT_TAG) + AUTH_BYTES
+    signature, payload = raw[len(COMPACT_TAG) : offset], signed_payload(raw[offset:])
+    if compact_transaction(payload, signature) != raw:
+        raise ValueError("noncanonical compact transaction")
+    return {"scheme": SCHEME, "signature": signature.hex()}, payload
+
+
 def decode_dict(encoded_dict: str, *, vm_profile: str = DEFAULT_VM_PROFILE) -> dict:
     raw = b64decode(encoded_dict, validate=True)
-    if raw.startswith(COMPACT_TAG):
+    if raw.startswith(_COMPACT_TAGS):
         if vm_profile != "xian_vm_v2":
             raise ValueError("compact transactions require the v2 transaction wire")
-        offset = len(COMPACT_TAG) + AUTH_BYTES
-        signature = raw[len(COMPACT_TAG) : offset]
-        payload_bytes = signed_payload(raw[offset:])
-        if compact_transaction(payload_bytes, signature) != raw:
-            raise ValueError("noncanonical compact transaction")
+        auth, payload_bytes = _open_compact(raw)
         payload = loads_wire_json(payload_bytes.decode("utf-8"))
         if (
             type(payload) is not dict
@@ -210,10 +235,7 @@ def decode_dict(encoded_dict: str, *, vm_profile: str = DEFAULT_VM_PROFILE) -> d
             raise ValueError("invalid compact transaction payload")
         return {
             "payload": payload,
-            "metadata": {
-                "tx_format": "xian_account_v2",
-                "auth": {"scheme": SCHEME, "signature": signature.hex()},
-            },
+            "metadata": {"tx_format": "xian_account_v2", "auth": auth},
         }
     decoded_tx = bytes.fromhex(raw.decode("ascii")).decode("utf-8")
     return _load_contract_json(decoded_tx, vm_profile)
@@ -610,9 +632,10 @@ async def _post_transaction(
     """
     prepared_tx = prepare_transaction(tx)
     raw = prepared_tx.submitted_bytes
-    binary = raw.startswith(COMPACT_TAG) and raw.startswith(
-        PAY_MAGIC, len(COMPACT_TAG) + AUTH_BYTES
-    )
+    body = len(COMPACT_TAG) + AUTH_BYTES
+    if raw.startswith(OPENING_TAG):
+        body += OPENING_KEY_BYTES
+    binary = raw.startswith(_COMPACT_TAGS) and raw.startswith(PAY_MAGIC, body)
     if binary:
         request = {"headers": {"Content-Type": "application/octet-stream"}, "data": raw}
     else:

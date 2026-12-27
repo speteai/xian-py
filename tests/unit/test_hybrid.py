@@ -11,6 +11,8 @@ pytest.importorskip("cryptography")
 from xian_accounts.hybrid import AccountRecord, verify
 
 from xian_py import MAX_RESPONSE_BYTES, Wallet, Xian
+from xian_py.account import AccountWallet
+from xian_py.account_master import account_backup_from_master
 from xian_py.hybrid import AccountTransitionDraft, HybridWallet, decrypt_backup, encrypt_backup
 from xian_py.transaction import canonical_json, create_tx, prepare_transaction
 
@@ -33,6 +35,24 @@ def payload(draft, operation="enroll"):
         contract="_accounts",
         function=operation,
         kwargs={"record": draft.active["record"]},
+    )
+
+
+def known():
+    """The backup of a new account and its signer, once the network has its keys."""
+    backup = account_backup_from_master(AccountWallet.generate().master("local-test"), "active")
+    return backup, HybridWallet(backup).for_record(backup["record"])
+
+
+def transfer(sender):
+    return dict(
+        chain_id="local-test",
+        sender=sender,
+        nonce=0,
+        chi_supplied=1000,
+        contract="currency",
+        function="transfer",
+        kwargs={"amount": 1},
     )
 
 
@@ -121,13 +141,10 @@ console.log(await encryptAccountBackup(b,{json.dumps(PASSWORD)}));"""
 def test_direct_hybrid_wallet_signs_v2_numeric_wire():
     from decimal import Decimal
 
-    from xian_py.account_master import MasterAccountTransitionDraft
-
-    draft = MasterAccountTransitionDraft.create("local-test")
-    wallet = HybridWallet(draft.active)
+    wallet = AccountWallet.generate().on_chain("local-test")
     tx = wallet.sign_transaction(
         {
-            **payload(draft),
+            **transfer(wallet.public_key),
             "contract": "con_probe",
             "function": "run",
             "kwargs": {"amount": Decimal("1.5"), "n": 2**80, "tag": b"\x00\xff"},
@@ -139,10 +156,11 @@ def test_direct_hybrid_wallet_signs_v2_numeric_wire():
         "tag": {"__bytes__": "00ff"},
     }
     assert verify(
-        AccountRecord.from_dict(draft.active["record"]).active,
+        AccountRecord.from_dict(wallet.public_record).active,
         0,
         canonical_json(tx["payload"]).encode(),
         bytes.fromhex(tx["metadata"]["auth"]["signature"]),
+        role="opening",
     )
 
 
@@ -150,12 +168,11 @@ def test_strict_spend_wire_roundtrip_policy_and_receipt():
     from base64 import b64encode
     from hashlib import sha256
 
-    from xian_py.account_master import MasterAccountTransitionDraft
     from xian_py.transaction import decode_dict
 
-    d = MasterAccountTransitionDraft.create("local-test")
-    p = {**payload(d), "contract": "currency", "function": "transfer", "kwargs": {"amount": 1}}
-    tx = create_tx(p, HybridWallet(d.active))
+    backup, wallet = known()
+    p = transfer(wallet.public_key)
+    tx = create_tx(p, wallet)
     prep = prepare_transaction(tx)
     assert tx["metadata"]["tx_format"] == "xian_account_v2"
     raw = (
@@ -170,7 +187,7 @@ def test_strict_spend_wire_roundtrip_policy_and_receipt():
     for bad in (raw[:20], raw[:5] + b"!" + raw[6:], raw + b" "):
         with pytest.raises(ValueError):
             decode_dict(b64encode(bad).decode())
-    old = dict(d.active)
+    old = dict(backup)
     del old["policy_version"]
     with pytest.raises(ValueError, match="policy"):
         create_tx(p, HybridWallet(old))
@@ -190,9 +207,8 @@ def test_online_wallet_upgrades_policy_and_posts_binary_body(prior_policy):
     from unittest.mock import AsyncMock, patch
 
     from xian_py import XianAsync
-    from xian_py.account_master import MasterAccountTransitionDraft
 
-    backup = MasterAccountTransitionDraft.create("local-test").active
+    backup, _ = known()
     if prior_policy is None:
         del backup["policy_version"]
     else:
@@ -229,10 +245,7 @@ def test_online_wallet_upgrades_policy_and_posts_binary_body(prior_policy):
 def test_opened_wallet_reuses_its_verified_signing_keys(monkeypatch):
     from nacl.exceptions import BadSignatureError
 
-    from xian_py.account_master import MasterAccountTransitionDraft
-
-    d = MasterAccountTransitionDraft.create("local-test")
-    w = HybridWallet(d.active)
+    backup, w = known()
     original = AccountRecord.from_dict(w.public_record)
 
     # Restored wallets must not repeat public-point admission on the hot path.
@@ -240,9 +253,9 @@ def test_opened_wallet_reuses_its_verified_signing_keys(monkeypatch):
         raise ValueError("wallet reimported its keys while signing")
 
     monkeypatch.setattr(AccountRecord, "from_dict", no_reimport)
-    d.active["record"]["epoch"] += 1
-    d.active["secret"]["ed25519_seed"] = "ff" * 32
-    p = {**payload(d), "contract": "currency", "function": "transfer", "kwargs": {"amount": 1}}
+    backup["record"]["epoch"] += 1
+    backup["secret"]["ed25519_seed"] = "ff" * 32
+    p = transfer(w.public_key)
     for nonce in (0, 1):
         tx = create_tx({**p, "nonce": nonce}, w)
         assert verify(
@@ -260,18 +273,17 @@ def test_binary_native_payment_post_and_decode():
     from base64 import b64encode
     from unittest.mock import patch
 
-    from xian_py.account_master import MasterAccountTransitionDraft
     from xian_py.transaction import broadcast_tx_wait_async, decode_dict
 
-    d = MasterAccountTransitionDraft.create("local-test")
+    _, wallet = known()
     record = b"XMP1\x02" + bytes(97236)
     p = {
-        **payload(d),
+        **transfer(wallet.public_key),
         "contract": "con_native_shielded_pool",
         "function": "pay",
         "kwargs": {"record": b64encode(record).decode()},
     }
-    tx = create_tx(p, HybridWallet(d.active))
+    tx = create_tx(p, wallet)
     prep = prepare_transaction(tx)
     prefix = b"XIAN\x01" + bytes.fromhex(tx["metadata"]["auth"]["signature"])
     expected = prefix + record + canonical_json(dict(p, kwargs={"record": ""})).encode()

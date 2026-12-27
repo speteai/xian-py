@@ -20,11 +20,10 @@ async def main() -> None:
     asset = token_contract()
     settlement = contract_name()
     async with xian_client(wallet) as client:
-        policy = await client.get_state("_accounts", "policy")
-        record = await client.get_state("_accounts", "records", wallet.public_key)
-        if not record or not hasattr(wallet, "sign_permit"):
-            raise ValueError("A registered buyer and XIAN_ACTIVE_BACKUP are required.")
-        wallet = wallet.with_committed_policy(policy, record)
+        if not hasattr(wallet, "sign_permit"):
+            raise ValueError("XIAN_ACTIVE_BACKUP is required.")
+        # An account that never sent anything is refused: nobody could check its signature.
+        wallet = await wallet.for_network(chain_id(), client.get_state)
         if not await supports_x402_token(client, asset=asset, settlement_contract=settlement):
             raise ValueError("Payment requires an XSC-002 token with delegated transfers.")
         nonce = await client.get_state(asset, "permit_nonces", wallet.public_key)

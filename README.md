@@ -35,7 +35,7 @@ flowchart LR
 | --- | --- |
 | `Xian`, `XianAsync` | the sync and async clients: state, simulation, transactions, blocks, history |
 | `client.contract(...)`, `.token(...)`, `.events(...)`, `.state_key(...)` | small helper clients for common patterns |
-| `Wallet`, `HybridWallet` | sign with Ed25519, or with Ed25519 and ML-DSA-65 |
+| `Wallet`, `AccountWallet`, `HybridWallet` | sign with Ed25519, or with Ed25519 and ML-DSA-65 |
 | `EventProjector`, `EventSource`, `SQLiteProjectionState` | build a local read model that resumes where it stopped |
 | `x402_request` and related helpers | pay for HTTP resources with exact x402 payments |
 | Typed models and errors | predictable results instead of raw dictionaries |
@@ -76,8 +76,8 @@ The client estimates the chi, signs, sends and waits for the receipt.
 
 | Extra | Adds |
 | --- | --- |
-| `xian-tech-py[hd]` | mnemonic accounts, shared with the browser and mobile wallets |
-| `xian-tech-py[hybrid]` | Ed25519 and ML-DSA-65 account custody |
+| `xian-tech-py[hd]` | accounts from a recovery phrase, shared with the browser and mobile wallets |
+| `xian-tech-py[hybrid]` | accounts with Ed25519 and ML-DSA-65 keys, for strict networks |
 | `xian-tech-py[compile]` | offline compilation from source to artifacts |
 | `xian-tech-py[eth]` | Ethereum-style key helpers |
 | `xian-tech-py[app]` | dependencies of the FastAPI examples |
@@ -137,8 +137,8 @@ recovery](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#wal
 projections](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#async-services-and-projections), [exact
 numbers](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#exact-numbers-and-vm-profiles), [x402
 payments](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#x402-payments), [timeouts and response
-limits](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#client-configuration-and-limits) and [hybrid
-accounts](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#hybrid-account-custody).
+limits](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#client-configuration-and-limits) and [accounts of
+strict networks](https://github.com/xian-technology/xian-py/blob/main/docs/GUIDE.md#accounts).
 
 ## Examples
 
@@ -179,7 +179,7 @@ Runnable programs live in [`examples/`](https://github.com/xian-technology/xian-
     state keys
   - `transaction.py`, `wallet.py`, `crypto.py`, `chi.py`, `nonce.py` — building,
     signing and submitting transactions
-  - `hybrid.py`, `account_master.py`, `signers.py`, `permits.py` — hybrid accounts
+  - `account.py`, `hybrid.py`, `account_master.py`, `signers.py`, `permits.py` — hybrid accounts
     and permits
   - `projectors.py` — polling, ordering and checkpoint primitives
   - `models.py` — typed transaction, event, block and status models

@@ -406,6 +406,26 @@ def test_facilitator_settlement_forwards_the_settlement_call(asset) -> None:
     assert kwargs["permit_nonce"] == payload.permit_nonce
 
 
+def test_a_payer_who_never_sent_anything_gets_the_reason() -> None:
+    from xian_py.account import AccountWallet
+
+    account = AccountWallet.generate()
+    payload = sign_xian_x402_payment(_requirement(), account, deadline="2099-01-01 00:00:00")
+    assert payload.payer == account.public_key
+    client = _FakeClient(account.on_chain("xian-local-1"))
+    facilitator = XianX402Facilitator(client=client, requirement=_requirement())
+    assert asyncio.run(facilitator.settle(payload)).success is True
+
+    async def unknown(*_):
+        return None
+
+    client.get_state = unknown
+    result = asyncio.run(facilitator.settle(payload))
+    assert result.success is False
+    assert "has not sent a transaction yet" in result.error
+    assert len(client.fake_contract.calls) == 1
+
+
 def test_facilitator_rejects_mismatched_payment_before_submission() -> None:
     wallet = _wallet()
     requirement = _requirement()
