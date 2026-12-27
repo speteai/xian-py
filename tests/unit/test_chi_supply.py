@@ -5,6 +5,7 @@ import pytest
 
 import xian_py.transaction as tr
 from xian_py import (
+    CANCEL_PAYOUT_CHI_MARGIN,
     CHI_ESTIMATE_MARGIN,
     CLAIM_UNBOND_CHI_MARGIN,
     DAO_CHI_MARGIN,
@@ -69,6 +70,12 @@ def test_a_dao_call_covers_a_vote_that_turns_the_result(contract, function) -> N
 def test_other_calls_keep_the_small_margin(contract, function) -> None:
     assert chi_estimate_margin(contract, function) == CHI_ESTIMATE_MARGIN
     assert chi_to_supply(255, contract, function) == 257
+
+
+def test_a_cancellation_covers_the_one_that_stops_a_treasury_payout() -> None:
+    assert CANCEL_PAYOUT_CHI_MARGIN == 40
+    assert chi_to_supply(250, "dao", "cancel_payout") == 290
+    assert chi_to_supply(571, "dao", "pay") == 573
 
 
 @pytest.mark.parametrize("contract", ["validators", "governance"])

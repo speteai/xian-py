@@ -33,6 +33,12 @@ DAO_CHI_MARGIN = 250
 # vote can still run out of chi, then vote again. A vote that does not decide pays
 # half of the margin.
 VALIDATOR_VOTE_CHI_MARGIN = 1_900
+
+# Chi added for a cancelled treasury payout. Measured on 27 December 2026: the
+# cancellation that stops the payout needs up to 29 chi more than one before it,
+# and two validators often cancel at the same moment.
+CANCEL_PAYOUT_CHI_MARGIN = 40
+
 _CALL_MARGINS = {
     ("validators", "undelegate"): WITHDRAWAL_CHI_MARGIN,
     ("validators", "unbond_self"): WITHDRAWAL_CHI_MARGIN,
@@ -40,6 +46,7 @@ _CALL_MARGINS = {
     ("con_dao_power", "unlock"): DAO_CHI_MARGIN,
     ("validators", "vote"): VALIDATOR_VOTE_CHI_MARGIN,
     ("governance", "vote"): VALIDATOR_VOTE_CHI_MARGIN,
+    ("dao", "cancel_payout"): CANCEL_PAYOUT_CHI_MARGIN,
 }
 # Every DAO is a contract of its own, so these are known by their function.
 _DAO_FUNCTIONS = frozenset({"propose", "vote"})

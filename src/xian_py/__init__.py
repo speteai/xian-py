@@ -11,6 +11,7 @@ from xian_py.application_clients import (
     TokenClient,
 )
 from xian_py.chi import (
+    CANCEL_PAYOUT_CHI_MARGIN,
     CHI_ESTIMATE_MARGIN,
     CLAIM_UNBOND_CHI_MARGIN,
     DAO_CHI_MARGIN,
@@ -109,6 +110,7 @@ from xian_py.xian_async import XianAsync
 
 __all__ = [
     "AbciError",
+    "CANCEL_PAYOUT_CHI_MARGIN",
     "CHI_ESTIMATE_MARGIN",
     "CLAIM_UNBOND_CHI_MARGIN",
     "DAO_CHI_MARGIN",
