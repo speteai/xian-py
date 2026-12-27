@@ -19,5 +19,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 - `propose` and `vote` of a DAO and `unlock` of `con_dao_power` get 250 chi more
   than their simulation (`DAO_CHI_MARGIN`). A vote that turned the result could
   run out of chi.
+- Sending the same transaction again after it ran (same nonce and arguments)
+  returns its receipt. It was reported as rejected, although the payment had
+  gone through.
 - Reading the balance of a token that does not exist says so. It reported an
   "Unsupported balance type" before.

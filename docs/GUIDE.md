@@ -184,6 +184,12 @@ hash to confirm the original call's outcome. If a retry returned a CheckTx
 rejection after an earlier response was lost, `admission` can report that
 rejection alongside a receipt confirming execution of the original attempt.
 
+The node refuses a transaction that already ran, because its own nonce is used.
+The client then looks up the hash and returns the receipt, with
+`admission="unknown"`. To repeat an uncertain call, pass the nonce from
+`details["nonce"]`: only one transaction runs with it. Pass the same arguments and
+the same `chi` too, otherwise the bytes differ and you see the refusal.
+
 Send with one client instance per key. Two clients or processes that make the
 same call at the same moment can read the same nonce and sign the very same
 transaction. The chain runs it once, and both calls report that one receipt.

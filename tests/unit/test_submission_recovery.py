@@ -124,6 +124,42 @@ def test_refused_retry_preserves_the_original_lost_broadcast(refused, admission,
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("wait_for_tx", [False, True])
+def test_a_repeated_transaction_that_already_ran_is_not_reported_as_rejected(wait_for_tx):
+    nonce_used = "Transaction nonce is invalid. Must be greater than 7, got 7"
+
+    async def scenario():
+        async with XianAsync("http://unused", chain_id="local") as client:
+            refused = {"result": {"code": 1, "log": nonce_used}}
+
+            async def receipt(_url, tx_hash, **kwargs):
+                return {"result": {"hash": tx_hash, "height": "5", "tx_result": {"code": 0}}}
+
+            unknown = {"error": {"data": "tx (AB) not found"}}
+            lookup = AsyncMock(side_effect=receipt)
+            with (
+                patch.object(tr, "broadcast_tx_wait_async", AsyncMock(return_value=refused)),
+                patch.object(tr, "get_tx_async", lookup),
+            ):
+
+                async def repeat():
+                    return await client.send_tx(
+                        "currency", "transfer", {}, chi=100, nonce=7, wait_for_tx=wait_for_tx
+                    )
+
+                ran = await repeat()
+                assert (ran.submitted, ran.admission, ran.finalized) == (True, "unknown", True)
+                assert ran.receipt.success and ran.message is None
+                assert lookup.await_args.args[1] == ran.tx_hash
+
+                lookup.side_effect = [unknown]
+                refusal = await repeat()
+                assert (refusal.admission, refusal.finalized) == ("rejected", False)
+                assert refusal.message == nonce_used and refusal.receipt is None
+
+    asyncio.run(scenario())
+
+
 def test_automatic_broadcasts_wait_for_preceding_admission():
     async def scenario():
         async with XianAsync("http://unused", chain_id="local") as client:

@@ -879,6 +879,8 @@ class XianAsync:
             if lost_response is not None and refused and not result["finalized"]:
                 # The refusal describes only the retry. The earlier attempt may have landed.
                 raise lost_response
+            if outcome.admission == "rejected" and not result["finalized"]:
+                await self._recognize_repeated(result, prepared_tx.tx_hash)
         except TransportError as exc:
             if wait is None:
                 raise
@@ -888,6 +890,14 @@ class XianAsync:
         if wait is not None and not refused and (mode != "commit" or outcome.duplicate):
             result.update(receipt=await wait(result["tx_hash"]), finalized=True)
         return TransactionSubmission.from_dict(result)
+
+    async def _recognize_repeated(self, result: dict[str, Any], tx_hash: str) -> None:
+        """Bytes that ran before are refused because their own nonce is used."""
+        try:
+            receipt = await self.get_tx(tx_hash)
+        except XianException:
+            return
+        result.update(admission="unknown", finalized=True, message=receipt.message, receipt=receipt)
 
     async def _automatic_chi(
         self, contract: str, function: str, kwargs: dict, nonce: int
