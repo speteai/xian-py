@@ -61,7 +61,8 @@ def committed_policy_version(policy) -> int:
         raise ValueError("missing account policy")
     version = parse_policy_version(policy["version"])
     expected = {"version", "transition_chi"}
-    if version == 1:
+    # A strict network has this field only if old addresses can upgrade there.
+    if version == 1 or "enrollment_open" in policy:
         expected.add("enrollment_open")
         if type(policy.get("enrollment_open")) is not bool:
             raise ValueError("malformed account policy")

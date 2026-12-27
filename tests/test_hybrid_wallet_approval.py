@@ -67,6 +67,9 @@ def test_v1_backup_upgrades_only_against_same_committed_record_and_cannot_downgr
         {"version": 1},
         {"version": 1, "transition_chi": 1, "enrollment_open": 0},
         {"version": False, "transition_chi": 1},
+        {"version": 2, "transition_chi": 1, "enrollment_open": None},
+        {"version": 2, "transition_chi": 1, "enrollment_open": 1},
+        {"version": 2, "transition_chi": 1, "legacy": True},
     ],
 )
 def test_committed_policy_shape_prevents_partial_legacy_fallback(value):
@@ -74,3 +77,10 @@ def test_committed_policy_shape_prevents_partial_legacy_fallback(value):
 
     with pytest.raises(ValueError):
         committed_policy_version(value)
+
+
+@pytest.mark.parametrize("enrollment", [{}, {"enrollment_open": True}, {"enrollment_open": False}])
+def test_a_strict_policy_may_say_whether_old_addresses_can_upgrade(enrollment):
+    from xian_py.hybrid import committed_policy_version
+
+    assert committed_policy_version({"version": 2, "transition_chi": 4096} | enrollment) == 2
