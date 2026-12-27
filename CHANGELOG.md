@@ -6,12 +6,6 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
-### Fixed
-
-- `cancel_payout` of `dao` gets 40 chi more than its simulation
-  (`CANCEL_PAYOUT_CHI_MARGIN`). When two validators cancelled a treasury payout at
-  the same moment, the second call ran out of chi and the payout kept waiting.
-
 ## 0.8.3 - 2026-12-25
 
 ### Added
@@ -50,3 +44,6 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 - `get_balance` returns 0 for an account without an entry in a token that has no
   `balance_of`, or whose `balance_of` returns `None`. When the node is busy or
   unreachable, the error says that and no longer asks whether the token exists.
+- `cancel_payout` of `dao` gets 40 chi more than its simulation
+  (`CANCEL_PAYOUT_CHI_MARGIN`). When two validators cancelled a treasury payout at
+  the same moment, the second call ran out of chi and the payout kept waiting.
