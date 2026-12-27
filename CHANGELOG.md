@@ -22,5 +22,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 - Sending the same transaction again after it ran (same nonce and arguments)
   returns its receipt. It was reported as rejected, although the payment had
   gone through.
+- Live events (`watch_live_events`) survive a transaction whose message is larger
+  than 4 MiB. The connection dropped before, and the event and those until the
+  reconnect were lost.
 - Reading the balance of a token that does not exist says so. It reported an
   "Unsupported balance type" before.

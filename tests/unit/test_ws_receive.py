@@ -1,13 +1,18 @@
 """Pins how both node WebSocket readers (live events and projectors) read a frame."""
 
 import asyncio
+import base64
+import json
 from types import SimpleNamespace
 
 import aiohttp
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from xian_py._async_helpers import receive_ws_json
 from xian_py.exception import TransportError
+from xian_py.xian_async import XianAsync
 
 TEXT, BINARY, ERROR = aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY, aiohttp.WSMsgType.ERROR
 
@@ -46,3 +51,31 @@ def test_a_socket_error_carries_its_cause():
 def test_a_closing_socket_ends_the_read(kind):
     with pytest.raises(TransportError, match="Node WebSocket closed"):
         asyncio.run(receive_ws_json(_Socket((kind, None))))
+
+
+def test_a_large_transaction_does_not_cut_off_the_live_events():
+    receipt = {"events": [{"contract": "currency", "event": "Transfer", "data": {"amount": 1}}]}
+    result = {"code": 0, "data": base64.b64encode(json.dumps(receipt).encode()).decode()}
+    value = {"TxResult": {"height": "7", "index": 0, "tx": "A" * 5 * 2**20, "result": result}}
+
+    async def node(request):
+        socket = web.WebSocketResponse()
+        await socket.prepare(request)
+        subscription = (await socket.receive_json())["id"]
+        await socket.send_json({"id": subscription, "result": {}})
+        event = {"type": "xian/event/Tx", "value": value}
+        await socket.send_json({"id": subscription, "result": {"data": event}})
+        await socket.receive()
+        return socket
+
+    async def first_event():
+        app = web.Application()
+        app.router.add_get("/websocket", node)
+        async with (
+            TestServer(app) as server,
+            XianAsync(str(server.make_url("")), "chain") as client,
+        ):
+            async for event in client.watch_live_events("currency", "Transfer"):
+                return event.block_height
+
+    assert asyncio.run(asyncio.wait_for(first_event(), 5)) == 7

@@ -1678,6 +1678,15 @@ class XianAsync:
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise RpcError(f"Invalid committed block response for height {height}") from exc
 
+    def _event_socket(self, ws_url: str):
+        return self.session.ws_connect(
+            ws_url,
+            heartbeat=self.config.watcher.websocket_heartbeat_seconds,
+            # A transaction event can exceed the 4 MiB that aiohttp accepts.
+            max_msg_size=self.config.transport.max_response_bytes,
+            receive_timeout=None,
+        )
+
     async def _subscribe_txs(
         self,
         ws: aiohttp.ClientWebSocketResponse,
@@ -1815,11 +1824,7 @@ class XianAsync:
 
         while True:
             try:
-                async with self.session.ws_connect(
-                    ws_url,
-                    heartbeat=watcher.websocket_heartbeat_seconds,
-                    receive_timeout=None,
-                ) as ws:
+                async with self._event_socket(ws_url) as ws:
                     buffered = await self._subscribe_txs(ws, query=query)
                     websocket_started = True
 
@@ -1884,11 +1889,7 @@ class XianAsync:
 
         while True:
             try:
-                async with self.session.ws_connect(
-                    ws_url,
-                    heartbeat=watcher.websocket_heartbeat_seconds,
-                    receive_timeout=None,
-                ) as ws:
+                async with self._event_socket(ws_url) as ws:
                     buffered = await self._subscribe_txs(ws, query=query)
 
                     while True:
