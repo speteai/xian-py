@@ -244,3 +244,14 @@ class MasterAccountTransitionDraft(AccountTransitionDraft):
         if not self.ready:
             raise ValueError("reopen and verify the new master backup first")
         return super().sign(payload, authority)
+
+
+class SavedMasterDraft(MasterAccountTransitionDraft):
+    """The draft of an encrypted master backup that was saved before, ready to sign."""
+
+    def __init__(self, text, password: str):
+        self._master = import_account_master(text, password)
+        self.active = account_backup_from_master(self._master, "active")
+        self.recovery = account_backup_from_master(self._master, "recovery")
+        self._verified = {}
+        self._verified_master = self._fingerprint()

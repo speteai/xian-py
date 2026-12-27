@@ -519,6 +519,36 @@ Nonce zero is the first permit for an owner. Read the next nonce after each
 success. A nonempty signed `context` limits redemption to the named spender,
 as in the [exact payment example](../examples/x402_exact/README.md).
 
+### Move an old address to new keys
+
+A strict network can list addresses of an earlier network. Each of them can register
+new keys once with its old Ed25519 key, as long as `enrollment_open` in
+`_accounts.policy` is true. Install the extras `hd` and `hybrid`:
+
+```python
+from getpass import getpass
+from pathlib import Path
+
+from xian_py import XianAsync
+from xian_py.upgrade import find_listed, old_wallets, upgrade_account
+
+async with XianAsync("http://127.0.0.1:26657") as client:
+    wallet = await find_listed(client, old_wallets(getpass("Old key or phrase: ")))
+    result = await upgrade_account(
+        client, wallet, Path("my-new-keys"), getpass("New password: "), chain_id=CHAIN_ID
+    )
+```
+
+`old_wallets` accepts a private key or a recovery phrase, and tries each way in which
+released wallets made keys from a phrase. The folder gets `master.json` with the new keys,
+encrypted, before anything is signed. Copy it to a second place: whoever loses it and the
+password loses the account. `confirm` can show the plan and wait for the holder.
+
+If the status is `pending`, or the program stopped at any point, run it again with the
+same folder. It keeps the saved keys, and the network accepts only one upgrade.
+Afterwards spend with `active.json` through `load_signing_wallet`. An
+`UpgradeError` has a `code` such as `not_listed`, `closed` or `balance_too_low`.
+
 When a network moves a migrating account to strict policy, verify the current
 registry record against the encrypted backup before selecting v2. The online
 client performs that check on its configured RPC and remembers the strict

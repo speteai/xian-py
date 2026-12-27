@@ -8,6 +8,15 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## 0.8.3 - 2026-12-25
 
+### Added
+
+- `xian_py.upgrade` moves an old Ed25519 address to new keys on a strict network
+  that lists it. It reads an old private key or the recovery phrase of any earlier
+  wallet, saves and reopens the encrypted new keys before it signs, and continues
+  in the same folder if it was stopped.
+- The client accepts a strict account policy with `enrollment_open`. It refused
+  such a network before, also for accounts that already had new keys.
+
 ### Fixed
 
 - `xian-tech-py[compile]` installs together with `xian-tech-contracting` 1.5.0.
