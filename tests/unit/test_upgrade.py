@@ -342,6 +342,40 @@ def test_two_folders_at_once_leave_one_set_of_keys(node, tmp_path):
     assert chain.nonces[OLD.public_key] == 1
 
 
+def test_two_runs_in_one_folder_at_once_share_the_first_saved_keys(node, tmp_path):
+    """Both find an empty folder. Replaced keys could be those that get committed."""
+    chain, folder = node(), tmp_path / "keys"
+    chain.producing = False
+
+    async def twice():
+        options = {"chain_id": CHAIN, "timeout_seconds": 0.05, "poll_seconds": 0.001}
+        steps = (upgrade.upgrade_account(chain, OLD, folder, PASSWORD, **options) for _ in "ab")
+        await asyncio.gather(*steps)
+
+    asyncio.run(twice())
+    chain.producing = True
+    chain.produce()
+    assert_upgraded(chain, folder, run(chain, folder))
+    assert chain.nonces[OLD.public_key] == 1
+
+
+def test_keys_on_disk_are_never_replaced(tmp_path):
+    keys = OLD.public_key
+    first = upgrade._create_master(tmp_path, PASSWORD, CHAIN, keys)
+    second = upgrade._create_master(tmp_path, PASSWORD, CHAIN, keys)
+    assert first.active["record"] == second.active["record"]
+
+
+def test_other_daily_keys_in_the_folder_are_not_reported_as_the_new_ones(node, tmp_path):
+    chain, folder = node(), tmp_path / "keys"
+    run(chain, folder)
+    foreign = upgrade._create_master(tmp_path / "other", PASSWORD, CHAIN, OLD.public_key)
+    other = HybridWallet(foreign.active).export_active_backup(PASSWORD)
+    (folder / "active.json").write_text(other)
+    refused(chain, folder, "wrong_folder")
+    assert (folder / "active.json").read_text() == other
+
+
 def test_a_failed_upgrade_keeps_the_keys_and_can_be_repeated(node, tmp_path):
     chain, folder = node(), tmp_path / "keys"
 
@@ -391,6 +425,8 @@ def test_a_folder_of_another_account_or_password_is_left_alone(node, tmp_path):
     before = (folder / "master.json").read_text()
     refused(chain, folder, "wrong_password", password="another long password")
     refused(chain, folder, "wrong_folder", wallet=Wallet("22" * 32))
+    other = node(network="xian-other-test")
+    refused(other, folder, "wrong_folder", chain_id="xian-other-test")
     assert (folder / "master.json").read_text() == before and not chain.nonces
 
 
