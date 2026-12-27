@@ -747,7 +747,7 @@ def test_xian_async_send_tx_reserves_nonces_locally_for_concurrent_calls() -> No
             ):
                 asyncio.run(run_sends())
 
-    get_nonce_async.assert_awaited_once_with(
+    get_nonce_async.assert_awaited_with(
         "http://node",
         wallet.public_key,
         session=ANY,

@@ -110,7 +110,7 @@ def _settle_nonce_reservation(
     if result.finalized:
         return
     if not result.submitted or result.admission == "rejected":
-        state.reject(reservation)
+        state.release(reservation)
     elif result.admission == "unknown":
         state.quarantine(reservation)
 

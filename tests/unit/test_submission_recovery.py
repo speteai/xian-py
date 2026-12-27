@@ -27,6 +27,41 @@ def test_prebroadcast_failure_releases_nonce():
     asyncio.run(scenario())
 
 
+def test_send_goes_on_behind_what_another_program_with_the_same_account_sent():
+    async def scenario():
+        async with XianAsync("http://unused", chain_id="local") as client:
+            with (
+                patch.object(tr, "get_nonce_async", AsyncMock(side_effect=[7, 7, 12, 12])),
+                patch.object(
+                    tr, "broadcast_tx_wait_async", AsyncMock(return_value={"result": {"code": 0}})
+                ),
+            ):
+                sent = [await client.send_tx("currency", "transfer", {}, chi=100) for _ in range(4)]
+                assert [submission.nonce for submission in sent] == [7, 8, 12, 13]
+
+    asyncio.run(scenario())
+
+
+def test_unanswered_nonce_question_keeps_the_own_count():
+    async def scenario():
+        retry = RetryPolicy(max_attempts=1)
+        config = XianClientConfig(retry=retry)
+        async with XianAsync("http://unused", chain_id="local", config=config) as client:
+            nonces = AsyncMock(side_effect=[7, TransportError("no answer"), 7])
+            with (
+                patch.object(tr, "get_nonce_async", nonces),
+                patch.object(
+                    tr, "broadcast_tx_wait_async", AsyncMock(return_value={"result": {"code": 0}})
+                ),
+            ):
+                assert (await client.send_tx("currency", "transfer", {}, chi=100)).nonce == 7
+                with pytest.raises(TransportError):
+                    await client.send_tx("currency", "transfer", {}, chi=100)
+                assert (await client.send_tx("currency", "transfer", {}, chi=100)).nonce == 8
+
+    asyncio.run(scenario())
+
+
 def test_uncertain_submission_quarantines_nonce_and_exposes_identity():
     async def scenario():
         async with XianAsync(
@@ -203,7 +238,7 @@ def test_refusal_and_refresh_preserve_previously_admitted_nonces():
                 ]
             )
             with (
-                patch.object(tr, "get_nonce_async", AsyncMock(side_effect=[7, 7, 7, 12])),
+                patch.object(tr, "get_nonce_async", AsyncMock(side_effect=[7, 7, 7, 7, 12, 12])),
                 patch.object(tr, "broadcast_tx_wait_async", broadcast),
             ):
 
