@@ -25,5 +25,8 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 - Live events (`watch_live_events`) survive a transaction whose message is larger
   than 4 MiB. The connection dropped before, and the event and those until the
   reconnect were lost.
-- Reading the balance of a token that does not exist says so. It reported an
-  "Unsupported balance type" before.
+- `get_balance` of a token that does not exist raises `TokenNotFoundError`. It
+  reported an "Unsupported balance type" before.
+- `get_balance` returns 0 for an account without an entry in a token that has no
+  `balance_of`, or whose `balance_of` returns `None`. When the node is busy or
+  unreachable, the error says that and no longer asks whether the token exists.

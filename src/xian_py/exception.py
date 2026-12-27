@@ -57,6 +57,10 @@ class SimulationError(AbciError):
     pass
 
 
+class TokenNotFoundError(XianException):
+    """The contract does not exist or keeps no balances."""
+
+
 class TransactionError(XianException):
     pass
 

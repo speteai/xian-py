@@ -25,6 +25,7 @@ from xian_py.exception import (
     AbciError,
     RpcError,
     SimulationError,
+    TokenNotFoundError,
     TransportError,
     TxTimeoutError,
     XianException,
@@ -4223,10 +4224,96 @@ def test_send_pays_a_deployed_contract() -> None:
     assert client.send_tx.await_args.args[2]["to"] == "con_vault"
 
 
-def test_get_balance_names_a_token_that_does_not_exist() -> None:
-    client = XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet())
-    client.simulate = AsyncMock(side_effect=RuntimeError("no contract"))
-    client.get_state = AsyncMock(return_value=None)
+def _read_balance(simulation, *, stored=None, methods=(), hashes=(), exists=True):
+    """The balance read from a node that answers ``simulation`` for ``con_token.balance_of`` and
+    ``stored`` for the account's ``balances`` entry."""
 
-    with pytest.raises(XianException, match="'con_nope' has no balance"):
-        asyncio.run(client.get_balance("alice", contract="con_nope"))
+    def value(data, info=""):
+        encoded = (
+            None if data is None else _b64(data if isinstance(data, str) else json.dumps(data))
+        )
+        return {"result": {"response": {"code": 0, "value": encoded, "info": info}}}
+
+    async def query(_node_url, path, **_options):
+        if path.startswith("/simulate_tx/"):
+            if isinstance(simulation, Exception):
+                raise simulation
+            return value(simulation)
+        if path.startswith("/get/con_token.balances:"):
+            if isinstance(stored, Exception):
+                raise stored
+            return value(stored, "int")
+        if path == "/contract_methods/con_token":
+            named = [{"name": name, "arguments": []} for name in methods]
+            return value({"methods": named} if exists else None, "dict")
+        assert path == "/contract_vars/con_token", path
+        return value({"variables": [], "hashes": list(hashes)} if exists else None, "dict")
+
+    async def read():
+        async with XianAsync("http://node", chain_id="xian-local-1", wallet=Wallet()) as client:
+            return await client.get_balance("alice", contract="con_token")
+
+    delays = patch.object(tr, "_FULL_NODE_DELAYS_SECONDS", ())
+    with delays, patch.object(tr, "abci_query_async", query):
+        return asyncio.run(read())
+
+
+_NO_FUNCTION = {"status": 1, "result": "function missing"}
+_NODE_IS_FULL = {"status": 1, "result": "Simulation capacity exceeded on this node; retry later"}
+
+
+# The same table is in xian-js, packages/client/tests/balance.test.ts.
+@pytest.mark.parametrize(
+    ("node", "expected"),
+    [
+        ({"simulation": {"status": 0, "result": 42}}, 42),
+        ({"simulation": {"status": 0, "result": None}}, 0),
+        ({"simulation": _NO_FUNCTION, "stored": "7", "hashes": ["balances"]}, 7),
+        ({"simulation": _NO_FUNCTION, "methods": ["transfer"], "hashes": ["balances"]}, 0),
+        ({"simulation": _NODE_IS_FULL, "stored": "7", "methods": ["balance_of"]}, 7),
+    ],
+    ids=["computed", "no-entry", "stored", "stored-no-entry", "full-node-with-entry"],
+)
+def test_get_balance_of_a_token(node, expected) -> None:
+    assert _read_balance(**node) == expected
+
+
+@pytest.mark.parametrize(
+    "node", [{"exists": False}, {"methods": ["ping"]}], ids=["missing", "no-balances"]
+)
+def test_get_balance_names_a_token_that_does_not_exist(node) -> None:
+    with pytest.raises(TokenNotFoundError, match="'con_token' has no balance for alice"):
+        _read_balance(_NO_FUNCTION, **node)
+
+
+@pytest.mark.parametrize(
+    ("node", "error", "text"),
+    [
+        ({"simulation": _NODE_IS_FULL, "methods": ["balance_of"]}, SimulationError, "retry later"),
+        (
+            {"simulation": TransportError("busy"), "methods": ["balance_of"]},
+            TransportError,
+            "busy",
+        ),
+        (
+            {"simulation": TransportError("busy"), "stored": TransportError("down")},
+            TransportError,
+            "down",
+        ),
+        (
+            {"simulation": {"status": 1, "result": "closed"}, "methods": ["balance_of"]},
+            SimulationError,
+            "closed",
+        ),
+    ],
+    ids=["full-node", "simulation-unreachable", "node-unreachable", "contract-refuses"],
+)
+def test_get_balance_reports_why_it_could_not_read(node, error, text) -> None:
+    with pytest.raises(error, match=text) as caught:
+        _read_balance(**node)
+    assert not isinstance(caught.value, TokenNotFoundError)
+
+
+def test_get_balance_refuses_a_value_that_is_not_a_number() -> None:
+    with pytest.raises(XianException, match="Unsupported balance type"):
+        _read_balance({"status": 0, "result": ["7"]}, methods=["balance_of"])

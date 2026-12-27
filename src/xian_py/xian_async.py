@@ -38,6 +38,7 @@ from xian_py.exception import (
     AbciError,
     RpcError,
     SimulationError,
+    TokenNotFoundError,
     TransportError,
     TxNotFoundError,
     XianException,
@@ -591,6 +592,11 @@ class XianAsync:
         address: str = None,
         contract: str = "currency",
     ) -> int | ContractingDecimal:
+        """The balance of a token; an account without an entry has zero.
+
+        Raises ``TokenNotFoundError`` when the contract does not exist or keeps no
+        balances, and the error of the failed read when the balance is unknown.
+        """
         address = address or self.wallet.public_key
         # A simulated sender sees its native balance after the fee reservation.
         if contract == "currency":
@@ -611,15 +617,26 @@ class XianAsync:
                 session=self.session,
                 max_response_bytes=self.config.transport.max_response_bytes,
             )
-            return _balance_value(_require_executed(simulation)["result"])
-        except Exception:
-            try:
-                balance = await self.get_state(contract, "balances", address)
-                if balance is not None:
-                    return _balance_value(balance)
-            except Exception as exc:
-                raise XianException(exc) from exc
-            raise XianException(
+            balance = _require_executed(simulation)["result"]
+            return 0 if balance is None else _balance_value(balance)
+        except Exception as exc:
+            balance = await self.get_state(contract, "balances", address)
+            if balance is None:
+                await self._require_stored_balances(contract, address, exc)
+                return 0
+            return _balance_value(balance)
+
+    async def _require_stored_balances(self, contract: str, address: str, cause: Exception) -> None:
+        """An absent entry is zero only for a token that has no ``balance_of``.
+
+        With ``balance_of`` the failed read (``cause``) is the reason, for example
+        a busy node."""
+        methods = await self._abci_query_value(f"/contract_methods/{contract}") or {}
+        if any(method["name"] == "balance_of" for method in methods.get("methods", [])):
+            raise cause if isinstance(cause, XianException) else XianException(cause)
+        variables = await self._abci_query_value(f"/contract_vars/{contract}") or {}
+        if "balances" not in variables.get("hashes", []):
+            raise TokenNotFoundError(
                 f"{contract!r} has no balance for {address}. Is it the name of a token?"
             ) from None
 
