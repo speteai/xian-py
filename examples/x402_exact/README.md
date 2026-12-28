@@ -3,7 +3,7 @@
 This example accepts native XIAN or any XSC-002 fungible token that transfers the exact quoted amount.
 
 1. the seller API returns `402 Payment Required`
-2. the registered buyer signs one token permit bound to the exact purchase
+2. the buyer signs one token permit bound to the exact purchase
 3. the seller/facilitator settles through `con_x402_settlement`
 4. the seller returns the resource with `PAYMENT-RESPONSE`
 
@@ -24,8 +24,9 @@ contract name, for example `con_shop`. The default is `currency`. The price
 uses the selected token's units. A factory token needs `enable_permits=True`
 at creation. Directly deployed tokens with the same interface work too.
 
-Use a funded registered buyer. The facilitator pays the transaction fee
-in XIAN even when the buyer pays in another token.
+Use a funded buyer account that has sent at least one transaction: a contract
+can check its permit only after the network has its keys. The facilitator pays
+the transaction fee in XIAN even when the buyer pays in another token.
 The example service key above is for a migration network that accepts it.
 For strict accounts set `XIAN_ACTIVE_BACKUP` to the encrypted active backup
 for each signing process. Enter its password at the prompt. The buyer always
