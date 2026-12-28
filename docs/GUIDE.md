@@ -193,10 +193,12 @@ The client then looks up the hash and returns the receipt, with
 `details["nonce"]`: only one transaction runs with it. Pass the same arguments and
 the same `chi` too, otherwise the bytes differ and you see the refusal.
 
-Send with one client instance per key. Two clients or processes that make the
-same call at the same moment can read the same nonce and sign the very same
-transaction. The chain runs it once, and both calls report that one receipt.
-Compare the transaction hashes when two equal payments must both happen.
+Send with one client instance per key. Two clients or processes that send at the
+same moment can read the same nonce, and only one transaction runs with it. The
+other call gets `submitted=False` and "a transaction with this sender and nonce
+is already pending": send it again. Only an Ed25519 key that makes the same call
+twice signs the very same transaction. Then both calls report that one receipt, so
+compare the transaction hashes when two equal payments must both happen.
 
 If a broadcast response contains a hash that differs from the signed bytes,
 the SDK raises `RpcError`. Look up the local hash in `details["tx_hash"]`
