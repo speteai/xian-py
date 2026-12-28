@@ -6,7 +6,7 @@ Earlier releases are on [GitHub](https://github.com/xian-technology/xian-py/rele
 
 ## Unreleased
 
-## 0.8.3 - 2026-12-25
+## 0.9.0 - 2026-12-28
 
 ### Breaking
 
